@@ -1,0 +1,221 @@
+import { BusinessStatus, LINK_OUT_PLATFORMS, Registry, Source } from '../../config/constants';
+import { IBusiness, ICredential } from '../../models/Business.model';
+
+/**
+ * CR-1 — the render gate. THE single public code path for turning a stored
+ * business into a render-ready payload for the frontend.
+ *
+ * Rule, enforced here and nowhere else: if `status !== "verified"`, nothing inside
+ * the gated subtrees (`claim`, `media`, `interviews`, `reviews`, `trust_score`,
+ * and each team member's `photo`/`bio`) is ever emitted. Public-record fields
+ * (credentials, team names/titles/credentials) always render.
+ *
+ * All external link-outs carry no ratings/counts on unclaimed profiles (FR-205),
+ * and any Google-derived value carries attribution (CR-7).
+ */
+export class BusinessSerializer {
+  /** Serializes a business document (lean object or hydrated) for public render. */
+  public static toPublic(business: IBusinessWithId): PublicBusiness {
+    const isVerified = business.status === BusinessStatus.Verified;
+
+    const payload: PublicBusiness = {
+      id: String(business._id),
+      slug: business.slug,
+      status: business.status,
+      vertical: business.vertical,
+      entity: {
+        name: business.entity?.name,
+        legal_name: business.entity?.legal_name,
+        kind: business.entity?.kind,
+      },
+      location: this._location(business),
+      contact: {
+        website: business.contact?.website,
+        phone: business.contact?.phone,
+        email: isVerified ? business.contact?.email : undefined, // email only when claimed
+        socials: this._socials(business),
+      },
+      credentials: (business.credentials || []).map((c) => this._credential(c)),
+      team: (business.team || []).map((m) => this._teamMember(m, isVerified)),
+      services: business.services || [],
+      badge: this._badge(business, isVerified),
+      link_outs: this._linkOuts(business),
+    };
+
+    // ---- GATED (CR-1): only present on verified profiles ----
+    if (isVerified) {
+      payload.media = (business.media || []).map((m) => ({
+        url: m.url,
+        source: m.source,
+        caption: m.caption,
+      }));
+      payload.interviews = (business.interviews || [])
+        .filter((i) => i.status !== 'withdrawn')
+        .map((i) => this._interview(i));
+      if (business.reviews?.google) {
+        payload.reviews = {
+          google: {
+            rating: business.reviews.google.rating,
+            count: business.reviews.google.count,
+            via: business.reviews.google.via,
+            attribution: 'Data from Google, connected by the provider.',
+          },
+        };
+      }
+      if (business.trust_score) {
+        payload.trust_score = {
+          value: business.trust_score.value,
+          computed_at: business.trust_score.computed_at,
+          breakdown: business.trust_score.breakdown,
+        };
+      }
+    }
+
+    return payload;
+  }
+
+  // ---- helpers ----
+
+  private static _location(b: IBusinessWithId): PublicBusiness['location'] {
+    const loc = b.location || {};
+    return {
+      address_line: loc.address_line,
+      locality: loc.locality,
+      region: loc.region,
+      postal_code: loc.postal_code,
+      country: loc.country,
+      city_slug: loc.city_slug,
+      geo: loc.geo,
+      google_place_id: b.external_refs?.google_place_id, // join key, enables map embed (FR-207)
+    };
+  }
+
+  // Socials may arrive as a Mongoose Map or a plain object depending on lean().
+  private static _socials(b: IBusinessWithId): Record<string, string> {
+    const raw = b.contact?.socials as unknown;
+    if (!raw) return {};
+    if (raw instanceof Map) return Object.fromEntries(raw);
+    return raw as Record<string, string>;
+  }
+
+  private static _credential(c: ICredential) {
+    return {
+      registry: c.registry,
+      kind: c.kind,
+      value: c.value,
+      status: c.status,
+      issued_year: c.issued ? new Date(c.issued).getUTCFullYear() : undefined,
+      disciplinary: c.disciplinary || [],
+      verified_at: c.verified_at,
+      source: c.source,
+      source_url: c.source_url,
+    };
+  }
+
+  // Public fields always; photo/bio gated to verified.
+  private static _teamMember(m: IBusinessWithId['team'][number] & { _id?: unknown }, isVerified: boolean) {
+    return {
+      id: m._id ? String(m._id) : undefined,
+      name: m.name,
+      title: m.title,
+      role: m.role,
+      credentials: (m.credentials || []).map((c) => this._credential(c)),
+      photo: isVerified ? m.photo : undefined, // GATED
+      bio: isVerified ? m.bio : undefined, // GATED
+    };
+  }
+
+  private static _interview(i: IBusinessWithId['interviews'][number] & { _id?: unknown }) {
+    return {
+      id: i._id ? String(i._id) : undefined,
+      title: i.title,
+      description: i.description,
+      recorded_at: i.recorded_at,
+      published_at: i.published_at,
+      duration_sec: i.duration_sec,
+      video: i.video,
+      transcript_url: i.transcript_url,
+      interviewee: i.interviewee,
+    };
+  }
+
+  /**
+   * FR-202/FR-402 — the badge states exactly what was checked, by whom, and when.
+   * Unclaimed profiles source the NPPES credential; it never implies quality.
+   */
+  private static _badge(b: IBusinessWithId, isVerified: boolean) {
+    const primary =
+      (b.credentials || []).find((c) => c.registry === Registry.Nppes) || (b.credentials || [])[0];
+    return {
+      label: isVerified ? 'Verified practice' : 'Licence on file · Unclaimed',
+      verified: isVerified,
+      source: primary?.source || Source.Nppes,
+      checked_at: primary?.verified_at,
+    };
+  }
+
+  /**
+   * FR-205 — link-outs only, no ratings or counts on unclaimed profiles. Google
+   * carries the required attribution (CR-7).
+   */
+  private static _linkOuts(b: IBusinessWithId) {
+    const name = b.entity?.name || '';
+    const city = b.location?.locality || '';
+    const query = encodeURIComponent(`${name} ${city}`.trim());
+    const placeId = b.external_refs?.google_place_id;
+
+    return LINK_OUT_PLATFORMS.map((platform) => {
+      switch (platform) {
+        case 'google':
+          return {
+            platform,
+            url: placeId
+              ? `https://www.google.com/maps/place/?q=place_id:${placeId}`
+              : `https://www.google.com/maps/search/?api=1&query=${query}`,
+            attribution: 'Search results provided by Google.',
+          };
+        case 'yelp':
+          return { platform, url: `https://www.yelp.com/search?find_desc=${query}` };
+        case 'healthgrades':
+          return { platform, url: `https://www.healthgrades.com/usearch?what=${query}` };
+        case 'zocdoc':
+          return { platform, url: `https://www.zocdoc.com/search?query=${query}` };
+        default:
+          return { platform, url: '' };
+      }
+    });
+  }
+}
+
+// ---- output types ----
+
+export type IBusinessWithId = IBusiness & { _id: unknown };
+
+export interface PublicBusiness {
+  id: string;
+  slug: string;
+  status: string;
+  vertical: string;
+  entity: { name?: string; legal_name?: string; kind?: string };
+  location: {
+    address_line?: string;
+    locality?: string;
+    region?: string;
+    postal_code?: string;
+    country?: string;
+    city_slug?: string;
+    geo?: unknown;
+    google_place_id?: string;
+  };
+  contact: { website?: string; phone?: string; email?: string; socials: Record<string, string> };
+  credentials: unknown[];
+  team: unknown[];
+  services: string[];
+  badge: { label: string; verified: boolean; source?: string; checked_at?: Date };
+  link_outs: Array<{ platform: string; url: string; attribution?: string }>;
+  // gated
+  media?: unknown[];
+  interviews?: unknown[];
+  reviews?: unknown;
+  trust_score?: unknown;
+}

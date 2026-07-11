@@ -1,0 +1,46 @@
+{
+  "name": "dokima-backend",
+  "version": "0.1.0",
+  "description": "Dokima — permissioned trust layer for licensed providers. Phase 1: ingest + unclaimed business REST API.",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "dev": "ts-node src/server.ts",
+    "ingest": "ts-node src/scripts/ingest.ts",
+    "deactivate": "ts-node src/scripts/deactivate.ts",
+    "download:nppes": "ts-node src/scripts/download-nppes.ts",
+    "build:taxonomy-map": "ts-node src/scripts/build-taxonomy-map.ts",
+    "seed:verticals": "ts-node src/scripts/seed-verticals.ts",
+    "lint": "eslint \"src/**/*.ts\"",
+    "test": "jest --runInBand"
+  },
+  "keywords": [
+    "dokima",
+    "npi",
+    "nppes",
+    "healthcare"
+  ],
+  "author": "Score Digital LLC",
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "csv-parse": "^5.5.6",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "mongoose": "^8.5.1"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/jest": "^29.5.12",
+    "@types/node": "^20.14.11",
+    "@typescript-eslint/eslint-plugin": "^7.16.1",
+    "@typescript-eslint/parser": "^7.16.1",
+    "eslint": "^8.57.0",
+    "jest": "^29.7.0",
+    "mongodb-memory-server": "^10.0.0",
+    "ts-jest": "^29.2.3",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.5.3"
+  }
+}

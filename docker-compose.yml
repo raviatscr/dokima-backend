@@ -1,0 +1,70 @@
+# Dokima backend — local/dev stack.
+#
+#   docker compose up -d mongo            # just the database (default dev setup)
+#   docker compose --profile tools up -d  # + mongo-express DB UI at :8081
+#   docker compose --profile app up -d    # + the API built from the Dockerfile
+#
+# One-off tasks (API image, DB reachable as host "mongo"):
+#   docker compose run --rm api node dist/scripts/seed-verticals.js
+#   docker compose run --rm api node dist/scripts/ingest.js
+#
+# The default MONGO_URI in .env (mongodb://127.0.0.1:27017/dokima) works for a
+# host-run app (npm run dev) against the "mongo" service published on :27017.
+
+services:
+  mongo:
+    image: mongo:7
+    container_name: dokima-mongo
+    restart: unless-stopped
+    ports:
+      - '27017:27017'
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', "db.runCommand({ ping: 1 }).ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # Optional DB browser UI. Enable with: docker compose --profile tools up -d
+  mongo-express:
+    image: mongo-express:1
+    container_name: dokima-mongo-express
+    restart: unless-stopped
+    profiles: ['tools']
+    ports:
+      - '8081:8081'
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://mongo:27017/
+      ME_CONFIG_BASICAUTH: 'false'
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  # Optional containerized API. Enable with: docker compose --profile app up -d
+  api:
+    build: .
+    container_name: dokima-api
+    restart: unless-stopped
+    profiles: ['app']
+    ports:
+      - '4000:4000'
+    environment:
+      NODE_ENV: production
+      PORT: '4000'
+      # Inside the compose network the DB is reachable as "mongo", not localhost.
+      MONGO_URI: mongodb://mongo:27017/dokima
+      # NPPES data files are bind-mounted below at /app/data.
+      NPPES_FILE: /app/data/nppes/sample_dentists.csv
+      DENTIST_TAXONOMY_PREFIXES: '1223'
+      GOOGLE_PLACES_KEY: '${GOOGLE_PLACES_KEY:-}'
+    volumes:
+      # Share NPPES files between host and container (the big monthly CSV lives here).
+      - ./data:/app/data
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+volumes:
+  mongo-data:

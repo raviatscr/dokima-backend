@@ -1,0 +1,11 @@
+node_modules
+dist
+.git
+.env
+.env.local
+coverage
+tests
+*.log
+data/nppes/*.csv
+data/nppes/*.zip
+.DS_Store
