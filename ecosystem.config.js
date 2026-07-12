@@ -8,7 +8,7 @@ module.exports = {
   apps: [
     {
       name: "dokima-api",
-      cwd: "opt/dokima/dokima-backend",
+      cwd: "/opt/dokima/dokima-backend",
       script: "dist/server.js",
       instances: 1,
       env: { NODE_ENV: "production", ...env },

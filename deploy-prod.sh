@@ -1,7 +1,7 @@
 echo 'ssh to prod server'
 ssh -tt htzr <<'ENDSSH'
 sudo -s
-cd /opt/scm-app/
+cd /opt/dokima/dokima-backend
 ls
 
 echo "------------"
