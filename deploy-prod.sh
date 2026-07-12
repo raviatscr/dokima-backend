@@ -9,7 +9,7 @@ echo "NEXT deployment - Backend API"
 echo "------------"
 
 sleep 5
-cd opt/dokima/backend
+cd opt/dokima/dokima-backend
 git reset --hard
 git pull origin
 npm install
