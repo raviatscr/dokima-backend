@@ -103,6 +103,7 @@ export class BusinessSerializer {
       registry: c.registry,
       kind: c.kind,
       value: c.value,
+      jurisdiction: c.jurisdiction, // e.g. "NY" for a state licence
       status: c.status,
       issued_year: c.issued ? new Date(c.issued).getUTCFullYear() : undefined,
       disciplinary: c.disciplinary || [],
