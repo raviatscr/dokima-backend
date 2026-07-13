@@ -53,8 +53,9 @@ Public, read-only JSON API. No auth. Base URL (dev): `http://localhost:4000`.
 | `interviews` | array | **only if `verified`** | Verified patient interviews. Gated. |
 | `reviews` | object | **only if `verified`** | Provider-connected Google reviews. Gated. |
 | `trust_score` | object | **only if `verified`** | Dokima trust score. Gated. |
+| `trust` | object | **only if `verified`** | Verified-profile trust row (verified-since, last interview, identity/licence checks). Gated. See below. |
 
-> **Gating rule (important):** if `status !== "verified"`, the keys `media`, `interviews`, `reviews`, `trust_score`, `contact.email`, and each `team[].photo` / `team[].bio` are **not in the JSON at all**. Don't render placeholders for them on unclaimed profiles — their absence is the "sparse profile" state by design.
+> **Gating rule (important):** if `status !== "verified"`, the keys `media`, `interviews`, `reviews`, `trust_score`, `trust`, `contact.email`, and each `team[].photo` / `team[].bio` are **not in the JSON at all**. Don't render placeholders for them on unclaimed profiles — their absence is the "sparse profile" state by design.
 
 ### `entity`
 
@@ -166,6 +167,19 @@ Provider-connected Google data only (never a blended cross-platform rating). Dis
 ### `trust_score` — gated (verified only)
 
 `{ "value": 87, "computed_at": "…", "breakdown": { … } }` — computed only from credentials, interviews, and provider-consented reviews.
+
+### `trust` — gated (verified only)
+
+The row of trust signals shown on a verified profile ("Verified since May 2023", "Last interview 12 days ago", "Identity verified", "License verified").
+
+| Field | Type | Meaning |
+|---|---|---|
+| `verified_since` | ISO date \| null | `claim.verified_at` — when the claim was completed. `null` if a `verified` record has no claim date on file. |
+| `last_interview_at` | ISO date \| null | `published_at` of the most recently published (non-withdrawn) interview. `null` if there are none. |
+| `identity_verified` | boolean | `true` once the claim has been completed (`verified_since` is set) — identity is checked as part of that flow. |
+| `license_verified` | boolean | `true` if any `license`-kind credential carries `verified_at` (an independent board check, not the NPPES self-report). |
+
+> Nothing writes `verified_at` on a credential automatically today — it's set by ops once a licence is independently confirmed (e.g. against NYSED). Same for `claim.verified_at` on records without a claim/onboarding flow yet — both are direct data updates until that flow exists.
 
 ---
 

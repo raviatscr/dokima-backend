@@ -69,6 +69,7 @@ export class BusinessSerializer {
           breakdown: business.trust_score.breakdown,
         };
       }
+      payload.trust = this._trust(business);
     }
 
     return payload;
@@ -156,6 +157,32 @@ export class BusinessSerializer {
   }
 
   /**
+   * FR-402 — the trust badge row (verified-since, last interview, identity and
+   * licence checks). Callers must only invoke this once `isVerified` is true;
+   * it is not gated internally so it stays a plain data mapper.
+   */
+  private static _trust(b: IBusinessWithId): PublicBusiness['trust'] {
+    return {
+      verified_since: b.claim?.verified_at,
+      last_interview_at: this._lastInterviewAt(b),
+      // FR-303: identity is checked as part of the claim flow, so a set
+      // `claim.verified_at` implies the owner's identity was confirmed.
+      identity_verified: Boolean(b.claim?.verified_at),
+      // Board-verified licences carry `verified_at`; NPPES self-reported
+      // licences (Registry.StateLicense pre-enrichment) do not.
+      license_verified: (b.credentials || []).some((c) => c.kind === 'license' && Boolean(c.verified_at)),
+    };
+  }
+
+  // Most recent published interview date, or undefined if none.
+  private static _lastInterviewAt(b: IBusinessWithId): Date | undefined {
+    const dates = (b.interviews || [])
+      .filter((i) => i.status !== 'withdrawn' && i.published_at)
+      .map((i) => new Date(i.published_at as Date).getTime());
+    return dates.length ? new Date(Math.max(...dates)) : undefined;
+  }
+
+  /**
    * FR-205 — link-outs only, no ratings or counts on unclaimed profiles. Google
    * carries the required attribution (CR-7).
    */
@@ -219,4 +246,10 @@ export interface PublicBusiness {
   interviews?: unknown[];
   reviews?: unknown;
   trust_score?: unknown;
+  trust?: {
+    verified_since?: Date;
+    last_interview_at?: Date;
+    identity_verified: boolean;
+    license_verified: boolean;
+  };
 }

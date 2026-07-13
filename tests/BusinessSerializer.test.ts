@@ -29,7 +29,19 @@ function makeBusiness(status: BusinessStatus): IBusinessWithId {
         source: Source.Nppes,
         source_url: 'https://npiregistry.cms.hhs.gov/provider-view/1234567893',
       },
+      {
+        registry: Registry.Nysed,
+        kind: 'license',
+        value: 'NY-DDS-000111',
+        jurisdiction: 'NY',
+        status: 'active',
+        disciplinary: [],
+        verified_at: new Date('2024-01-15'),
+        source: Source.Nysed,
+        source_url: 'https://op.nysed.gov/verification',
+      },
     ],
+    claim: { verified_at: new Date('2023-05-10'), method: 'email' },
     team: [
       {
         _id: 'team1',
@@ -57,6 +69,7 @@ function makeBusiness(status: BusinessStatus): IBusinessWithId {
         _id: 'iv1',
         title: 'Patient story',
         recorded_at: new Date('2024-02-01'),
+        published_at: new Date('2024-02-05'),
         video: { url: 'https://cdn/v.mp4' },
         interviewee: { verified_patient: true },
         consent: { consent_ref: 'c1' },
@@ -80,6 +93,7 @@ describe('BusinessSerializer render gate (CR-1)', () => {
     expect(out.interviews).toBeUndefined();
     expect(out.reviews).toBeUndefined();
     expect(out.trust_score).toBeUndefined();
+    expect(out.trust).toBeUndefined();
 
     // team public fields present, photo/bio gated
     const member = out.team[0] as Record<string, unknown>;
@@ -114,5 +128,27 @@ describe('BusinessSerializer render gate (CR-1)', () => {
 
     expect(out.contact.email).toBe('hi@smile.example');
     expect(out.badge.verified).toBe(true);
+
+    expect(out.trust).toEqual({
+      verified_since: new Date('2023-05-10'),
+      last_interview_at: new Date('2024-02-05'),
+      identity_verified: true,
+      license_verified: true,
+    });
+  });
+
+  it('omits license_verified/identity_verified truths when the claim/board data is absent', () => {
+    const business = makeBusiness(BusinessStatus.Verified);
+    business.claim = undefined;
+    business.credentials = business.credentials.filter((c) => c.kind !== 'license');
+
+    const out = BusinessSerializer.toPublic(business);
+
+    expect(out.trust).toEqual({
+      verified_since: undefined,
+      last_interview_at: new Date('2024-02-05'),
+      identity_verified: false,
+      license_verified: false,
+    });
   });
 });
