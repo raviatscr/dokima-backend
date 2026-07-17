@@ -23,6 +23,12 @@ type NppesRow = Record<string, string>;
 export interface IngestOptions {
   /** Keep only these verticals (slugs). Empty/undefined = ingest every vertical. */
   verticals?: string[];
+  /**
+   * Ingest only these NPIs, then stop streaming once all are found. Used for
+   * saving / re-testing specific providers without a full national scan. A single
+   * pass handles any number of NPIs (no per-NPI re-read of the file).
+   */
+  npis?: string[];
   batchSize?: number;
 }
 
@@ -50,6 +56,7 @@ export interface IngestCounts {
 export class NppesIngestService extends BaseService {
   private readonly _filePath: string;
   private readonly _verticals: Set<string> | null;
+  private readonly _npis: Set<string> | null;
   private readonly _batchSize: number;
 
   // NPPES exposes up to 15 taxonomy slots per record (code + primary switch + licence).
@@ -59,6 +66,8 @@ export class NppesIngestService extends BaseService {
     super('NppesIngestService');
     this._filePath = filePath;
     this._verticals = options.verticals?.length ? new Set(options.verticals) : null;
+    const npis = options.npis?.map((n) => n.trim()).filter(Boolean);
+    this._npis = npis?.length ? new Set(npis) : null;
     this._batchSize = Math.max(1, options.batchSize || DEFAULT_BATCH_SIZE);
   }
 
@@ -74,15 +83,27 @@ export class NppesIngestService extends BaseService {
       if (!fs.existsSync(this._filePath)) {
         throw new Error(`NPPES file not found: ${this._filePath}`);
       }
-      this.logger.info('run', `Streaming NPPES file: ${this._filePath} (batch=${this._batchSize})`);
+      this.logger.info(
+        'run',
+        `Streaming NPPES file: ${this._filePath} (batch=${this._batchSize}${this._npis ? `, npis=${[...this._npis].join(',')}` : ''})`,
+      );
 
       const counts: IngestCounts = { scanned: 0, matched: 0, upserted: 0, failed: 0 };
       const parser = fs
         .createReadStream(this._filePath)
         .pipe(parse({ columns: true, skip_empty_lines: true, trim: true, relax_column_count: true }));
 
+      // NPI mode: track which requested NPIs are still unseen so we can stop the
+      // stream the moment the last one is handled (unique NPIs, so one row each).
+      const remaining = this._npis ? new Set(this._npis) : null;
+
       let batch: AnyBulkWriteOperation<IBusiness>[] = [];
       for await (const row of parser as AsyncIterable<NppesRow>) {
+        // NPI mode: skip every row that isn't one of the requested NPIs so we
+        // never build/upsert unrelated records.
+        const npi = (row['NPI'] || '').trim();
+        if (remaining && !remaining.has(npi)) continue;
+        if (remaining) remaining.delete(npi); // this NPI is now accounted for.
         counts.scanned += 1;
 
         let op: AnyBulkWriteOperation<IBusiness> | null;
@@ -90,12 +111,25 @@ export class NppesIngestService extends BaseService {
           op = this._buildUpsertOp(row);
         } catch (err) {
           counts.failed += 1;
-          this.logger.error('run', `Skipped NPI ${row['NPI']}: ${(err as Error).message}`);
+          this.logger.error('run', `Skipped NPI ${npi}: ${(err as Error).message}`);
+          if (remaining && remaining.size === 0) break; // all requested NPIs seen.
           continue;
         }
-        if (!op) continue; // filtered out by the vertical allowlist
+        if (!op) {
+          // Filtered out by the vertical allowlist.
+          this.logger.warn('run', `NPI ${npi} skipped: not in the requested vertical(s).`);
+          if (remaining && remaining.size === 0) break;
+          continue;
+        }
         counts.matched += 1;
         batch.push(op);
+
+        // NPI mode: once every requested NPI is handled, flush and stop streaming.
+        if (remaining && remaining.size === 0) {
+          await this._flush(batch, counts);
+          batch = [];
+          break;
+        }
 
         if (batch.length >= this._batchSize) {
           await this._flush(batch, counts);
