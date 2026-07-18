@@ -21,6 +21,16 @@ export class BusinessController {
     res.json({ data: business });
   };
 
+  /** GET /api/v1/businesses/:idOrSlug/stories/:storyId */
+  public getStory = async (req: Request, res: Response): Promise<void> => {
+    const param = (req.params.idOrSlug || '').trim();
+    const storyId = (req.params.storyId || '').trim();
+    if (!param) throw new ValidationError('idOrSlug is required');
+    if (!storyId) throw new ValidationError('storyId is required');
+    const story = await this._service.getStory(param, storyId);
+    res.json({ data: story });
+  };
+
   /** GET /api/v1/businesses */
   public list = async (req: Request, res: Response): Promise<void> => {
     const query: ListQuery = {

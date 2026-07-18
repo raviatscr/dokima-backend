@@ -1,5 +1,8 @@
 import { BusinessStatus, LINK_OUT_PLATFORMS, Registry, Source } from '../../config/constants';
-import { IBusiness, ICredential } from '../../models/Business.model';
+import { IBusiness, ICredential, IInterview } from '../../models/Business.model';
+
+/** Max interviews surfaced on a public profile (latest first). */
+const MAX_INTERVIEWS = 5;
 
 /**
  * CR-1 — the render gate. THE single public code path for turning a stored
@@ -45,12 +48,18 @@ export class BusinessSerializer {
     // ---- GATED (CR-1): only present on verified profiles ----
     if (isVerified) {
       payload.media = (business.media || []).map((m) => ({
+        media_type: m.media_type || 'image',
         url: m.url,
+        video_url: m.video_url,
+        provider: m.provider,
         source: m.source,
         caption: m.caption,
       }));
       payload.interviews = (business.interviews || [])
         .filter((i) => i.status !== 'withdrawn')
+        // Latest first by interview date, then cap to the 5 most recent.
+        .sort((a, b) => this._interviewTime(b) - this._interviewTime(a))
+        .slice(0, MAX_INTERVIEWS)
         .map((i) => this._interview(i));
       if (business.reviews?.google) {
         payload.reviews = {
@@ -73,6 +82,89 @@ export class BusinessSerializer {
     }
 
     return payload;
+  }
+
+  /**
+   * Builds the payload for the dedicated patient-story page (one interview,
+   * plus the business context the page needs for its header, breadcrumb,
+   * "Treated by" card and CTAs). Callers must only invoke this for a verified
+   * business and a non-withdrawn interview — the gate lives in the service.
+   */
+  public static toStory(business: IBusinessWithId, interview: IInterviewWithId): PublicStory {
+    return {
+      // --- the story itself ---
+      // Canonical id for the story URL: the Mongo sub-doc _id when present,
+      // otherwise the stable verification_id (current data has no sub-doc _id).
+      id: interview._id ? String(interview._id) : interview.verification_id,
+      title: interview.title,
+      // video / media
+      provider: interview.provider,
+      video_id: interview.video_id,
+      video_url: interview.video_url,
+      embed_url: interview.embed_url,
+      thumbnail: interview.thumbnail,
+      duration: interview.duration,
+      // patient + content
+      patient_name: interview.patient_name,
+      patient_photo: interview.patient_photo,
+      patient_verified: interview.status === BusinessStatus.Verified,
+      treatment: interview.treatment,
+      treatment_detail: interview.treatment_detail,
+      story: interview.story,
+      quote: interview.quote,
+      rating: interview.rating,
+      highlights: interview.highlights || [],
+      // verification-details panel
+      interview_date: interview.interview_date,
+      interviewed_by: interview.interviewed_by,
+      business_present: interview.business_present,
+      editing: interview.editing,
+      verification_id: interview.verification_id,
+      // page sections
+      treated_by: this._treatedBy(business, interview),
+      gallery: (interview.gallery || []).map((g) => ({
+        url: g.url,
+        label: g.label,
+        caption: g.caption,
+      })),
+      key_moments: (interview.key_moments || []).map((k) => ({
+        time: k.time,
+        seconds: k.seconds,
+        label: k.label,
+      })),
+      pull_quotes: (interview.pull_quotes || []).map((p) => ({
+        text: p.text,
+        label: p.label,
+      })),
+      // --- business context (breadcrumb, location, CTAs) ---
+      business: {
+        id: String(business._id),
+        slug: business.slug,
+        name: business.entity?.name,
+        vertical: business.vertical,
+        location: this._location(business),
+        contact: {
+          website: business.contact?.website,
+          phone: business.contact?.phone,
+        },
+        verified: business.status === BusinessStatus.Verified,
+      },
+    };
+  }
+
+  // Resolves the treating clinician: prefer the interview's own `treated_by`,
+  // otherwise fall back to the first team member as a best effort.
+  private static _treatedBy(b: IBusinessWithId, i: IInterviewWithId): PublicStory['treated_by'] {
+    if (i.treated_by?.name) {
+      return { name: i.treated_by.name, title: i.treated_by.title, photo: i.treated_by.photo };
+    }
+    const member = (b.team || [])[0];
+    if (!member) return undefined;
+    return {
+      name: member.name,
+      title: member.title || member.role,
+      photo: member.photo?.url,
+    };
   }
 
   // ---- helpers ----
@@ -130,15 +222,36 @@ export class BusinessSerializer {
   private static _interview(i: IBusinessWithId['interviews'][number] & { _id?: unknown }) {
     return {
       id: i._id ? String(i._id) : undefined,
+      // video / media
+      provider: i.provider,
+      video_id: i.video_id,
+      video_url: i.video_url,
+      embed_url: i.embed_url,
+      thumbnail: i.thumbnail,
+      duration: i.duration,
+      // content
       title: i.title,
-      description: i.description,
-      recorded_at: i.recorded_at,
-      published_at: i.published_at,
-      duration_sec: i.duration_sec,
-      video: i.video,
-      transcript_url: i.transcript_url,
-      interviewee: i.interviewee,
+      patient_name: i.patient_name,
+      treatment: i.treatment,
+      treatment_detail: i.treatment_detail,
+      quote: i.quote,
+      rating: i.rating,
+      interview_date: i.interview_date,
+      interviewed_by: i.interviewed_by,
+      business_present: i.business_present,
+      editing: i.editing,
+      verification_id: i.verification_id,
+      // lifecycle
+      status: i.status,
+      consent: i.consent,
+      created_at: i.created_at,
+      updated_at: i.updated_at,
     };
+  }
+
+  // Epoch millis for an interview's date, used for sorting; 0 when absent.
+  private static _interviewTime(i: IBusinessWithId['interviews'][number]): number {
+    return i.interview_date ? new Date(i.interview_date).getTime() : 0;
   }
 
   /**
@@ -177,8 +290,8 @@ export class BusinessSerializer {
   // Most recent published interview date, or undefined if none.
   private static _lastInterviewAt(b: IBusinessWithId): Date | undefined {
     const dates = (b.interviews || [])
-      .filter((i) => i.status !== 'withdrawn' && i.published_at)
-      .map((i) => new Date(i.published_at as Date).getTime());
+      .filter((i) => i.status !== 'withdrawn' && i.interview_date)
+      .map((i) => new Date(i.interview_date as Date).getTime());
     return dates.length ? new Date(Math.max(...dates)) : undefined;
   }
 
@@ -218,6 +331,50 @@ export class BusinessSerializer {
 // ---- output types ----
 
 export type IBusinessWithId = IBusiness & { _id: unknown };
+export type IInterviewWithId = IInterview & { _id?: unknown };
+
+export interface PublicStory {
+  id?: string;
+  title: string;
+  // video / media
+  provider?: string;
+  video_id?: string;
+  video_url?: string;
+  embed_url?: string;
+  thumbnail?: string;
+  duration?: string;
+  // patient + content
+  patient_name?: string;
+  patient_photo?: string;
+  patient_verified: boolean;
+  treatment?: string;
+  treatment_detail?: string;
+  story?: string;
+  quote?: string;
+  rating?: number;
+  highlights: string[];
+  // verification-details panel
+  interview_date?: Date;
+  interviewed_by?: string;
+  business_present?: boolean;
+  editing?: string;
+  verification_id?: string;
+  // page sections
+  treated_by?: { name?: string; title?: string; photo?: string };
+  gallery: Array<{ url: string; label?: string; caption?: string }>;
+  key_moments: Array<{ time?: string; seconds?: number; label?: string }>;
+  pull_quotes: Array<{ text: string; label?: string }>;
+  // business context
+  business: {
+    id: string;
+    slug: string;
+    name?: string;
+    vertical: string;
+    location: PublicBusiness['location'];
+    contact: { website?: string; phone?: string };
+    verified: boolean;
+  };
+}
 
 export interface PublicBusiness {
   id: string;

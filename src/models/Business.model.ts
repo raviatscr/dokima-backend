@@ -59,24 +59,81 @@ export interface ITeamMember {
   verified_at?: Date;
 }
 
+/**
+ * A gallery item on a verified profile — either a photo or a clinic video.
+ * `media_type` discriminates; `url` is always the tile/poster image, and
+ * `video_url` carries the playable file for video items.
+ */
 export interface IMedia {
-  url: string;
+  media_type?: 'image' | 'video'; // defaults to "image"
+  url: string; // image, or poster frame for a video
+  video_url?: string; // playable file URL (video only, e.g. R2 .mp4)
+  provider?: string; // video only: "r2" | "youtube" | "mux"
   source: string; // owner_upload | gbp_import
   licensed_at?: Date;
   caption?: string;
 }
 
+/** A labelled photo in a story's gallery (e.g. "Before", "After", "During Treatment"). */
+export interface IStoryGalleryItem {
+  url: string;
+  label?: string;
+  caption?: string;
+}
+
+/** A timestamped chapter in the interview video, for the "Key moments" jump list. */
+export interface IKeyMoment {
+  time?: string; // display value, e.g. "1:52"
+  seconds?: number; // seek target in seconds, e.g. 112
+  label?: string;
+}
+
+/** A contextual pull-quote shown on the story page (e.g. "ON THE CONSULTATION"). */
+export interface IPullQuote {
+  text: string;
+  label?: string;
+}
+
+/** The clinician credited with the treatment on the story's "Treated by" card. */
+export interface ITreatedBy {
+  name?: string;
+  title?: string; // e.g. "Cosmetic Dentist"
+  photo?: string;
+}
+
 export interface IInterview {
+  // ---- video / media ----
+  provider?: string; // e.g. "youtube"
+  video_id?: string;
+  video_url?: string;
+  embed_url?: string;
+  thumbnail?: string;
+  duration?: string; // stored as a string ("", "12:30"); not a numeric seconds count
+  // ---- content ----
   title: string;
-  description?: string;
-  recorded_at: Date;
-  published_at?: Date;
-  duration_sec?: number;
-  video: { url: string; thumbnail_url?: string; provider?: string };
-  transcript_url?: string;
-  interviewee: { display_name?: string; verified_patient: boolean };
-  consent: { consent_ref?: string; granted_at?: Date; withdrawn_at?: Date };
-  status: 'published' | 'withdrawn';
+  patient_name?: string;
+  patient_photo?: string;
+  treatment?: string;
+  treatment_detail?: string;
+  story?: string; // the long "About this story" narrative
+  quote?: string; // hero pull-quote
+  rating?: number;
+  highlights?: string[]; // theme chips, e.g. "Honest communication"
+  interview_date?: Date;
+  interviewed_by?: string;
+  business_present?: boolean;
+  editing?: string;
+  verification_id?: string;
+  // ---- dedicated story page ----
+  treated_by?: ITreatedBy;
+  gallery?: IStoryGalleryItem[];
+  key_moments?: IKeyMoment[];
+  pull_quotes?: IPullQuote[];
+  // ---- lifecycle ----
+  status?: string; // "verified" | "withdrawn" | ...
+  consent?: boolean;
+  created_at?: Date;
+  updated_at?: Date;
 }
 
 export interface IBusiness {
@@ -173,7 +230,10 @@ const teamMemberSchema = new Schema<ITeamMember>({
 
 const mediaSchema = new Schema<IMedia>(
   {
+    media_type: { type: String, enum: ['image', 'video'], default: 'image' },
     url: { type: String, required: true },
+    video_url: String,
+    provider: String,
     source: { type: String, required: true },
     licensed_at: Date,
     caption: String,
@@ -181,28 +241,69 @@ const mediaSchema = new Schema<IMedia>(
   { _id: false },
 );
 
-const interviewSchema = new Schema<IInterview>({
-  title: { type: String, required: true },
-  description: String,
-  recorded_at: { type: Date, required: true },
-  published_at: Date,
-  duration_sec: Number,
-  video: {
+const storyGallerySchema = new Schema<IStoryGalleryItem>(
+  {
     url: { type: String, required: true },
-    thumbnail_url: String,
-    provider: String,
+    label: String,
+    caption: String,
   },
-  transcript_url: String,
-  interviewee: {
-    display_name: String,
-    verified_patient: { type: Boolean, default: false },
+  { _id: false },
+);
+
+const keyMomentSchema = new Schema<IKeyMoment>(
+  {
+    time: String,
+    seconds: Number,
+    label: String,
   },
-  consent: {
-    consent_ref: String,
-    granted_at: Date,
-    withdrawn_at: Date,
+  { _id: false },
+);
+
+const pullQuoteSchema = new Schema<IPullQuote>(
+  {
+    text: { type: String, required: true },
+    label: String,
   },
-  status: { type: String, enum: ['published', 'withdrawn'], default: 'published' },
+  { _id: false },
+);
+
+const interviewSchema = new Schema<IInterview>({
+  // video / media
+  provider: String,
+  video_id: String,
+  video_url: String,
+  embed_url: String,
+  thumbnail: String,
+  duration: String,
+  // content
+  title: { type: String, required: true },
+  patient_name: String,
+  patient_photo: String,
+  treatment: String,
+  treatment_detail: String,
+  story: String,
+  quote: String,
+  rating: Number,
+  highlights: { type: [String], default: [] },
+  interview_date: Date,
+  interviewed_by: String,
+  business_present: Boolean,
+  editing: String,
+  verification_id: String,
+  // dedicated story page
+  treated_by: {
+    name: String,
+    title: String,
+    photo: String,
+  },
+  gallery: { type: [storyGallerySchema], default: [] },
+  key_moments: { type: [keyMomentSchema], default: [] },
+  pull_quotes: { type: [pullQuoteSchema], default: [] },
+  // lifecycle
+  status: { type: String, default: 'verified' },
+  consent: Boolean,
+  created_at: Date,
+  updated_at: Date,
 }); // keeps _id (rendered as `id`)
 
 // ---------- Root schema ----------

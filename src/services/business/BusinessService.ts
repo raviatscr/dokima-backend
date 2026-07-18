@@ -1,9 +1,15 @@
 import { isValidObjectId } from 'mongoose';
-import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../../config/constants';
+import { BusinessStatus, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../../config/constants';
 import { BaseService } from '../../core/BaseService';
 import { NotFoundError } from '../../core/errors/AppError';
 import { Business } from '../../models/Business.model';
-import { BusinessSerializer, IBusinessWithId, PublicBusiness } from './BusinessSerializer';
+import {
+  BusinessSerializer,
+  IBusinessWithId,
+  IInterviewWithId,
+  PublicBusiness,
+  PublicStory,
+} from './BusinessSerializer';
 
 export interface ListQuery {
   vertical?: string;
@@ -53,7 +59,44 @@ export class BusinessService extends BaseService {
       const query = isValidObjectId(param) ? { _id: param } : { slug: param };
       const doc = await Business.findOne(query).lean();
       if (!doc) throw new NotFoundError(`Business not found: ${param}`);
+      this.logger.info("business", JSON.stringify(doc));
       return BusinessSerializer.toPublic(doc as unknown as IBusinessWithId);
+    });
+  }
+
+  /**
+   * Fetches a single patient story (interview) for its dedicated page, resolved
+   * by the business id/slug plus the interview's sub-document id. Applies the
+   * same render gate as CR-1: the story is only served on a verified business,
+   * and never when the interview has been withdrawn.
+   */
+  public async getStory(param: string, interviewId: string): Promise<PublicStory> {
+    return this._guard('getStory', async () => {
+      const query = isValidObjectId(param) ? { _id: param } : { slug: param };
+      const doc = await Business.findOne(query).lean();
+      if (!doc) throw new NotFoundError(`Business not found: ${param}`);
+
+      // Gate: stories only exist on verified profiles (interviews are gated).
+      const business = doc as unknown as IBusinessWithId;
+      if (business.status !== BusinessStatus.Verified) {
+        throw new NotFoundError(`Story not found: ${interviewId}`);
+      }
+
+      // Locate the interview sub-document. Interviews are keyed by their stable
+      // `verification_id` (shown on the page and safe for URLs); the Mongo
+      // sub-document `_id` is accepted as a fallback. Null guards keep a missing
+      // key on either side from matching by coincidence.
+      const interview = (business.interviews || []).find((i) => {
+        const doc = i as IInterviewWithId;
+        const idMatch = doc._id != null && String(doc._id) === interviewId;
+        const vidMatch = !!doc.verification_id && doc.verification_id === interviewId;
+        return idMatch || vidMatch;
+      }) as IInterviewWithId | undefined;
+      if (!interview || interview.status === 'withdrawn') {
+        throw new NotFoundError(`Story not found: ${interviewId}`);
+      }
+
+      return BusinessSerializer.toStory(business, interview);
     });
   }
 
