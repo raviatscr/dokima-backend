@@ -1,0 +1,6 @@
+
+GET http://localhost:4000/api/v1/businesses/smiles-dental-nyc
+
+###
+
+GET http://localhost:4000/api/v1/businesses/smiles-dental-nyc/stories/DKM-9F7A-3821

@@ -94,6 +94,12 @@ export interface IPullQuote {
   label?: string;
 }
 
+/** A single Q&A turn in the interview transcript (e.g. "Dokima" asks, "Sarah" answers). */
+export interface ITranscriptTurn {
+  speaker: string; // who is talking, e.g. "Dokima" or the patient's name
+  text: string; // what was said
+}
+
 /** The clinician credited with the treatment on the story's "Treated by" card. */
 export interface ITreatedBy {
   name?: string;
@@ -129,6 +135,7 @@ export interface IInterview {
   gallery?: IStoryGalleryItem[];
   key_moments?: IKeyMoment[];
   pull_quotes?: IPullQuote[];
+  transcript?: ITranscriptTurn[]; // the full Q&A transcript, in order
   // ---- lifecycle ----
   status?: string; // "verified" | "withdrawn" | ...
   consent?: boolean;
@@ -267,6 +274,14 @@ const pullQuoteSchema = new Schema<IPullQuote>(
   { _id: false },
 );
 
+const transcriptTurnSchema = new Schema<ITranscriptTurn>(
+  {
+    speaker: { type: String, required: true },
+    text: { type: String, required: true },
+  },
+  { _id: false },
+);
+
 const interviewSchema = new Schema<IInterview>({
   // video / media
   provider: String,
@@ -299,6 +314,7 @@ const interviewSchema = new Schema<IInterview>({
   gallery: { type: [storyGallerySchema], default: [] },
   key_moments: { type: [keyMomentSchema], default: [] },
   pull_quotes: { type: [pullQuoteSchema], default: [] },
+  transcript: { type: [transcriptTurnSchema], default: [] },
   // lifecycle
   status: { type: String, default: 'verified' },
   consent: Boolean,

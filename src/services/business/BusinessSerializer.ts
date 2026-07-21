@@ -136,6 +136,10 @@ export class BusinessSerializer {
         text: p.text,
         label: p.label,
       })),
+      transcript: (interview.transcript || []).map((t) => ({
+        speaker: t.speaker,
+        text: t.text,
+      })),
       // --- business context (breadcrumb, location, CTAs) ---
       business: {
         id: String(business._id),
@@ -364,6 +368,7 @@ export interface PublicStory {
   gallery: Array<{ url: string; label?: string; caption?: string }>;
   key_moments: Array<{ time?: string; seconds?: number; label?: string }>;
   pull_quotes: Array<{ text: string; label?: string }>;
+  transcript: Array<{ speaker: string; text: string }>;
   // business context
   business: {
     id: string;
